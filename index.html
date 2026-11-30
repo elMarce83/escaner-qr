@@ -72,8 +72,22 @@
       </div>
       <div id="nuevaBox" class="hidden">
         <div class="fila">
-          <input type="text" id="nombreNueva" placeholder="Nombre de la página nueva" style="font-family:inherit">
+          <input type="text" id="nombreNueva" placeholder="Nombre (la fecha se añade sola)" style="font-family:inherit">
           <button id="btnCrear" class="primario estrecho">Crear</button>
+        </div>
+        <div id="previewNueva" class="estado"></div>
+      </div>
+
+      <label class="t">Modelo del dispositivo</label>
+      <div class="fila">
+        <select id="modelo"></select>
+        <button id="btnAddModelo" class="gris estrecho" title="Añadir modelo">＋</button>
+        <button id="btnDelModelo" class="gris estrecho" title="Borrar modelo">🗑</button>
+      </div>
+      <div id="addModeloBox" class="hidden">
+        <div class="fila">
+          <input type="text" id="nuevoModelo" placeholder="Nuevo modelo (p. ej. Topfly X101)" style="font-family:inherit">
+          <button id="btnGuardarModelo" class="primario estrecho">Añadir</button>
         </div>
       </div>
       <div class="switch"><input type="checkbox" id="pedirIccid"><label for="pedirIccid">Pedir también ICCID de la SIM</label></div>
@@ -146,7 +160,7 @@
       await api('ping');
       ls.set('pinEscaner', p);
       $('vistaPin').classList.add('hidden'); $('vistaApp').classList.remove('hidden');
-      await cargarHojas(ls.get('hojaEscaner'));
+      await Promise.all([cargarHojas(ls.get('hojaEscaner')), cargarModelos()]);
     } catch (e) {
       $('vistaPin').classList.remove('hidden'); $('vistaApp').classList.add('hidden');
       $('msgPin').textContent = e.message; $('msgPin').className = 'err';
@@ -170,7 +184,10 @@
     reiniciar(); cargarUltimos();
   }
   $('hoja').onchange = cambioHoja;
-  $('btnNueva').onclick = () => { $('nuevaBox').classList.toggle('hidden'); $('nombreNueva').focus(); };
+  $('btnNueva').onclick = () => { $('nuevaBox').classList.toggle('hidden'); $('nombreNueva').focus(); previewNueva(); };
+  function fechaHoy() { const d = new Date(), z = n => String(n).padStart(2, '0'); return z(d.getDate()) + z(d.getMonth() + 1) + d.getFullYear(); }
+  function previewNueva() { const n = $('nombreNueva').value.trim(); $('previewNueva').textContent = n ? 'Se creará: «' + n + ' ' + fechaHoy() + '» (primera pestaña)' : ''; }
+  $('nombreNueva').oninput = previewNueva;
   $('btnCrear').onclick = async () => {
     const n = $('nombreNueva').value.trim();
     if (!n) return;
@@ -183,6 +200,38 @@
     } catch (e) { msg(e.message, 'err'); }
     $('btnCrear').disabled = false;
   };
+  // ---------- modelos ----------
+  const modelo = () => $('modelo').value;
+  function pintarModelos(lista, elegir) {
+    $('modelo').innerHTML = '<option value="">— sin modelo —</option>' +
+      lista.map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
+    if (elegir && lista.includes(elegir)) $('modelo').value = elegir;
+    ls.set('modeloEscaner', modelo());
+  }
+  async function cargarModelos() {
+    try { pintarModelos(await api('modelos'), ls.get('modeloEscaner')); } catch (e) { msg('Modelos: ' + e.message, 'err'); }
+  }
+  $('modelo').onchange = () => ls.set('modeloEscaner', modelo());
+  $('btnAddModelo').onclick = () => { $('addModeloBox').classList.toggle('hidden'); $('nuevoModelo').focus(); };
+  $('btnGuardarModelo').onclick = async () => {
+    const m = $('nuevoModelo').value.trim(); if (!m) return;
+    $('btnGuardarModelo').disabled = true;
+    try {
+      pintarModelos(await api('addModelo', { modelo: m }), m);
+      $('nuevoModelo').value = ''; $('addModeloBox').classList.add('hidden');
+      msg('Modelo «' + m + '» añadido', 'ok');
+    } catch (e) { msg(e.message, 'err'); }
+    $('btnGuardarModelo').disabled = false;
+  };
+  $('nuevoModelo').onkeydown = e => { if (e.key === 'Enter') $('btnGuardarModelo').click(); };
+  $('btnDelModelo').onclick = async () => {
+    const m = modelo();
+    if (!m) { msg('Elige en la lista el modelo que quieres borrar', 'warn'); return; }
+    if (!confirm('¿Borrar el modelo «' + m + '» de la lista?\n(No cambia lo ya guardado en el Sheet)')) return;
+    try { pintarModelos(await api('delModelo', { modelo: m }), ''); msg('Modelo «' + m + '» borrado', 'ok'); }
+    catch (e) { msg(e.message, 'err'); }
+  };
+
   $('pedirIccid').onchange = () => { ls.set('pedirIccid', $('pedirIccid').checked ? '1' : ''); reiniciar(); };
   $('pedirIccid').checked = !!ls.get('pedirIccid');
 
@@ -382,9 +431,9 @@
     if (iccid && !esIccid(iccid) && !confirm('El ICCID no parece válido. ¿Guardar igualmente?')) return;
     guardando = true; actualizarBoton(); msg('Guardando…');
     try {
-      const r = await api('guardar', { hoja: hoja(), imei, iccid });
+      const r = await api('guardar', { hoja: hoja(), imei, iccid, modelo: modelo() });
       pitido(true);
-      msg('✅ Guardado en «' + hoja() + '», fila ' + r.fila, 'ok');
+      msg('✅ Guardado en «' + hoja() + '», fila ' + r.fila + (modelo() ? ' · ' + modelo() : ''), 'ok');
       ignorar = imei; ignorarT = Date.now();
       reiniciar(); cargarUltimos();
     } catch (e) { pitido(false); msg('✖ ' + e.message, 'err'); }
@@ -399,7 +448,7 @@
     try {
       const filas = await api('ultimos', { hoja: hoja(), n: 8 });
       $('tabla').innerHTML = filas.map(f =>
-        '<tr><td>fila ' + f[0] + '</td><td>' + esc(f[1]) + (f[2] ? '<br><small>ICCID ' + esc(f[2]) + '</small>' : '') + '</td></tr>'
+        '<tr><td>fila ' + f[0] + '</td><td>' + esc(f[1]) + (f[3] ? ' · <b>' + esc(f[3]) + '</b>' : '') + (f[2] ? '<br><small>ICCID ' + esc(f[2]) + '</small>' : '') + '</td></tr>'
       ).join('') || '<tr><td>Aún no hay datos</td></tr>';
     } catch (e) { $('tabla').innerHTML = '<tr><td class="err">' + esc(e.message) + '</td></tr>'; }
   }
