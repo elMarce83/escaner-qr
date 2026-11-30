@@ -160,7 +160,7 @@
   const hoja = () => $('hoja').value;
   async function cargarHojas(elegir) {
     const hojas = await api('hojas');
-    $('hoja').innerHTML = hojas.map(h => '<option>' + esc(h) + '</option>').join('');
+    $('hoja').innerHTML = hojas.map(h => '<option value="' + esc(h) + '">' + esc(h) + '</option>').join('');
     if (elegir && hojas.includes(elegir)) $('hoja').value = elegir;
     cambioHoja();
   }
