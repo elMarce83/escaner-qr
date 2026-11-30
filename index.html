@@ -48,6 +48,10 @@
   td { padding: 5px 4px; border-bottom: 1px solid #eee; word-break: break-all; vertical-align: top; }
   td:first-child { white-space: nowrap; color: #666; width: 1%; }
   .hidden { display: none !important; }
+  .cerrado { background: #e6f4ea; border: 1px solid #a8dab5; border-radius: 10px; padding: 12px; text-align: center; }
+  .cerrado b { color: #137333; font-size: 16px; }
+  .resumen { font-size: 14px; margin: 8px 0; line-height: 1.5; }
+  .naranja { background: #fbbc04; color: #1d1d1f; }
   .link { background: none; color: #0b57d0; font-weight: 400; font-size: 13px; padding: 4px; width: auto; }
 </style>
 </head>
@@ -94,6 +98,12 @@
     </div>
 
     <div class="card">
+      <div id="loteCerrado" class="cerrado hidden">
+        <b>🔒 Lote cerrado</b>
+        <div id="resumenLote" class="resumen"></div>
+        <button id="btnReabrir" class="primario">➕ Añadir más dispositivos a este lote</button>
+      </div>
+      <div id="zonaEscaner">
       <div id="paso" class="paso qr">Pulsa «Abrir cámara»</div>
       <div id="visor">
         <video id="video" playsinline muted autoplay></video>
@@ -122,6 +132,8 @@
       <div class="fila">
         <button id="btnRepetir" class="gris">↺ Repetir</button>
         <button id="btnConfirmar" class="verde" disabled>✔ Confirmar</button>
+      </div>
+      <button id="btnTerminar" class="naranja">🏁 Terminar lote</button>
       </div>
       <div id="msg"></div>
     </div>
@@ -181,8 +193,44 @@
   function cambioHoja() {
     ls.set('hojaEscaner', hoja());
     $('hojaTitulo').textContent = '«' + hoja() + '»';
-    reiniciar(); cargarUltimos();
+    reiniciar(); cargarUltimos(); cargarLote();
   }
+
+  // ---------- lote ----------
+  function textoResumen(r) {
+    const det = Object.keys(r.porModelo || {}).map(m => esc(m) + ': <b>' + r.porModelo[m] + '</b>').join('<br>');
+    return (r.fecha ? 'Cerrado el ' + esc(r.fecha) + '<br>' : '') + 'Total: <b>' + r.total + '</b> equipos' + (det ? '<br>' + det : '');
+  }
+  function pintarLote(r) {
+    const cerrado = !!(r && r.cerrado);
+    $('loteCerrado').classList.toggle('hidden', !cerrado);
+    $('zonaEscaner').classList.toggle('hidden', cerrado);
+    if (cerrado) { $('resumenLote').innerHTML = textoResumen(r); if (camaraActiva) cerrarCamara(); }
+  }
+  async function cargarLote() {
+    const h = hoja();
+    try { const r = await api('estadoLote', { hoja: h }); if (h === hoja()) pintarLote(r); } catch (e) { msg(e.message, 'err'); }
+  }
+  $('btnTerminar').onclick = async () => {
+    let r;
+    try { r = await api('estadoLote', { hoja: hoja() }); } catch (e) { msg(e.message, 'err'); return; }
+    if (paso === 'listo' && $('imei').value.trim() && !confirm('Hay un IMEI leído sin confirmar y NO se guardará. ¿Terminar igualmente?')) return;
+    const det = Object.keys(r.porModelo).map(m => '  ' + m + ': ' + r.porModelo[m]).join('\n');
+    if (!confirm('¿Terminar el lote «' + hoja() + '»?\n\nTotal: ' + r.total + ' equipos' + (det ? '\n' + det : '') + '\n\nPodrás añadir más dispositivos después.')) return;
+    $('btnTerminar').disabled = true;
+    try {
+      const c = await api('cerrarLote', { hoja: hoja() });
+      reiniciar(); pintarLote(c); pitido(true);
+      msg('🏁 Lote «' + hoja() + '» terminado', 'ok');
+    } catch (e) { msg(e.message, 'err'); }
+    $('btnTerminar').disabled = false;
+  };
+  $('btnReabrir').onclick = async () => {
+    $('btnReabrir').disabled = true;
+    try { pintarLote(await api('reabrirLote', { hoja: hoja() })); msg('Lote «' + hoja() + '» reabierto: ya puedes añadir dispositivos', 'ok'); }
+    catch (e) { msg(e.message, 'err'); }
+    $('btnReabrir').disabled = false;
+  };
   $('hoja').onchange = cambioHoja;
   $('btnNueva').onclick = () => { $('nuevaBox').classList.toggle('hidden'); $('nombreNueva').focus(); previewNueva(); };
   function fechaHoy() { const d = new Date(), z = n => String(n).padStart(2, '0'); return z(d.getDate()) + z(d.getMonth() + 1) + d.getFullYear(); }
