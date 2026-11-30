@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Escáner QR">
-<title>Escáner QR → Sheets</title>
-<!-- Lector ZXing-C++ (WebAssembly) con la API BarcodeDetector: más fiable en iPhone -->
+<meta name="apple-mobile-web-app-title" content="Escáner IMEI">
+<title>Escáner IMEI → Sheets</title>
+<!-- Lector ZXing-C++ (WebAssembly) con la API BarcodeDetector -->
 <script src="https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/iife/ponyfill.js"></script>
 <style>
   * { box-sizing: border-box; }
@@ -18,33 +18,41 @@
   #video { width: 100%; display: block; }
   #marco { position: absolute; left: 10%; right: 10%; top: 20%; bottom: 20%; border: 3px solid rgba(255,255,255,.85); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0,0,0,.25); pointer-events: none; transition: border-color .15s; }
   #marco.leido { border-color: #34c759; }
+  #pausa { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.45); color: #fff; font-weight: 700; font-size: 17px; text-align: center; padding: 10px; }
+  #visor.pausado #pausa { display: flex; }
   #zoomBox { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; }
   #zoomBox button { width: auto; margin: 0; padding: 6px 10px; font-size: 14px; background: rgba(0,0,0,.55); color: #fff; border-radius: 16px; }
   .paso { font-size: 16px; font-weight: 600; text-align: center; padding: 8px; border-radius: 8px; margin: 8px 0; }
   .paso.qr { background: #e6f0ff; color: #0b57d0; }
   .paso.iccid { background: #fff4e0; color: #9a5b00; }
+  .paso.listo { background: #e6f4ea; color: #137333; }
   label.t { font-size: 12px; color: #666; display: block; margin-top: 8px; }
-  input[type=text], input[type=password] { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #ccc; border-radius: 8px; font-family: ui-monospace, monospace; }
+  input[type=text], input[type=password], select { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #ccc; border-radius: 8px; background: #fff; }
+  input[type=text] { font-family: ui-monospace, monospace; }
+  input.dup { border-color: #c5221f; background: #fce8e6; }
+  .estado { font-size: 13px; min-height: 18px; margin-top: 3px; }
   button { font-size: 16px; padding: 12px; border: 0; border-radius: 10px; width: 100%; margin-top: 8px; font-weight: 600; }
+  button:disabled { opacity: .45; }
   .primario { background: #0b57d0; color: #fff; }
   .verde { background: #188038; color: #fff; }
   .gris { background: #e8eaed; color: #1d1d1f; }
-  .fila { display: flex; gap: 8px; }
-  .fila button { flex: 1; }
-  .switch { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-top: 4px; }
+  .fila { display: flex; gap: 8px; align-items: flex-end; }
+  .fila > * { flex: 1; }
+  .fila .estrecho { flex: 0 0 auto; width: auto; padding: 10px 14px; }
+  .switch { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-top: 10px; }
   .switch input { width: 22px; height: 22px; }
   #msg { text-align: center; font-weight: 600; min-height: 22px; margin: 6px 0; }
   #ayuda { font-size: 12px; color: #666; text-align: center; }
   .ok { color: #188038; } .warn { color: #b06000; } .err { color: #c5221f; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   td { padding: 5px 4px; border-bottom: 1px solid #eee; word-break: break-all; vertical-align: top; }
-  td:first-child { white-space: nowrap; color: #666; word-break: normal; }
+  td:first-child { white-space: nowrap; color: #666; width: 1%; }
   .hidden { display: none !important; }
   .link { background: none; color: #0b57d0; font-weight: 400; font-size: 13px; padding: 4px; width: auto; }
 </style>
 </head>
 <body>
-  <h1>📷 Escáner QR → Google Sheets</h1>
+  <h1>📷 Escáner IMEI → Google Sheets</h1>
 
   <!-- Pantalla PIN -->
   <div id="vistaPin" class="card hidden">
@@ -57,13 +65,26 @@
   <!-- App -->
   <div id="vistaApp" class="hidden">
     <div class="card">
-      <div class="switch"><input type="checkbox" id="pedirIccid"><label for="pedirIccid">Pedir ICCID de la SIM (opcional)</label></div>
-      <div class="switch"><input type="checkbox" id="autoGuardar" checked><label for="autoGuardar">Guardar automáticamente</label></div>
+      <label class="t" style="margin-top:0">Página del Sheet donde guardar</label>
+      <div class="fila">
+        <select id="hoja"></select>
+        <button id="btnNueva" class="gris estrecho">+ Nueva</button>
+      </div>
+      <div id="nuevaBox" class="hidden">
+        <div class="fila">
+          <input type="text" id="nombreNueva" placeholder="Nombre de la página nueva" style="font-family:inherit">
+          <button id="btnCrear" class="primario estrecho">Crear</button>
+        </div>
+      </div>
+      <div class="switch"><input type="checkbox" id="pedirIccid"><label for="pedirIccid">Pedir también ICCID de la SIM</label></div>
+    </div>
 
+    <div class="card">
       <div id="paso" class="paso qr">Pulsa «Abrir cámara»</div>
       <div id="visor">
         <video id="video" playsinline muted autoplay></video>
         <div id="marco"></div>
+        <div id="pausa">Lectura en pausa<br>Confirma o repite</div>
         <div id="zoomBox" class="hidden"><button id="btnZoom">Zoom 1×</button><button id="btnLuz">💡</button></div>
       </div>
       <div id="ayuda"></div>
@@ -73,18 +94,26 @@
         <button id="btnFoto" class="gris">Hacer foto</button>
       </div>
       <input type="file" id="fileInput" accept="image/*" capture="environment" class="hidden">
-      <button id="btnSaltar" class="gris hidden">Saltar ICCID</button>
 
-      <label class="t">QR</label>
-      <input type="text" id="qr" autocomplete="off" autocapitalize="off">
-      <label class="t">ICCID (opcional)</label>
-      <input type="text" id="iccid" inputmode="numeric" autocomplete="off">
-      <button id="btnGuardar" class="verde">Guardar en Sheet</button>
+      <label class="t">IMEI (QR)</label>
+      <input type="text" id="imei" inputmode="numeric" autocomplete="off" autocapitalize="off">
+      <div id="estImei" class="estado"></div>
+      <div id="iccidBox" class="hidden">
+        <label class="t">ICCID</label>
+        <input type="text" id="iccid" inputmode="numeric" autocomplete="off">
+        <div id="estIccid" class="estado"></div>
+        <button id="btnSaltar" class="gris hidden">Guardar sin ICCID</button>
+      </div>
+
+      <div class="fila">
+        <button id="btnRepetir" class="gris">↺ Repetir</button>
+        <button id="btnConfirmar" class="verde" disabled>✔ Confirmar</button>
+      </div>
       <div id="msg"></div>
     </div>
 
     <div class="card">
-      <b style="font-size:14px">Últimos guardados</b>
+      <b style="font-size:14px">Últimos en <span id="hojaTitulo"></span></b>
       <table id="tabla"></table>
       <button id="btnSalir" class="link">Cambiar PIN</button>
     </div>
@@ -93,19 +122,17 @@
 <script>
   const API = 'https://script.google.com/macros/s/AKfycbw3YRLBDvhKeWmoablzn0vwE_lQJq0ACLKSWyFyUXFIhe21WfscDcgx7zSqveZj8rIQ/exec';
   const $ = id => document.getElementById(id);
+  const ls = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+               set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 
-  // ---------- PIN ----------
-  function leerPin() { try { return localStorage.getItem('pinEscaner') || ''; } catch (e) { return ''; } }
-  function guardarPin(p) { try { localStorage.setItem('pinEscaner', p); } catch (e) {} }
-  let PIN = leerPin();
+  let PIN = ls.get('pinEscaner');
 
-  // ---------- llamada al Apps Script (sin cookies de Google) ----------
+  // ---------- API (Apps Script, sin cookies de Google) ----------
   async function api(accion, datos = {}) {
     const r = await fetch(API, {
       method: 'POST',
-      body: JSON.stringify(Object.assign({ pin: PIN, accion }, datos)), // text/plain → sin preflight CORS
-      credentials: 'omit',
-      redirect: 'follow'
+      body: JSON.stringify(Object.assign({ pin: PIN, accion }, datos)),
+      credentials: 'omit', redirect: 'follow'
     });
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || 'Error');
@@ -117,9 +144,9 @@
     $('msgPin').textContent = 'Comprobando…';
     try {
       await api('ping');
-      guardarPin(p);
+      ls.set('pinEscaner', p);
       $('vistaPin').classList.add('hidden'); $('vistaApp').classList.remove('hidden');
-      cargarUltimos();
+      await cargarHojas(ls.get('hojaEscaner'));
     } catch (e) {
       $('vistaPin').classList.remove('hidden'); $('vistaApp').classList.add('hidden');
       $('msgPin').textContent = e.message; $('msgPin').className = 'err';
@@ -127,19 +154,139 @@
   }
   $('btnPin').onclick = () => entrar($('pin').value.trim());
   $('pin').onkeydown = e => { if (e.key === 'Enter') entrar($('pin').value.trim()); };
-  $('btnSalir').onclick = () => { guardarPin(''); location.reload(); };
+  $('btnSalir').onclick = () => { ls.set('pinEscaner', ''); location.reload(); };
 
-  // ---------- lectores ----------
-  const BD = window.BarcodeDetectionAPI.BarcodeDetector;
-  const LECTOR = {
-    qr: new BD({ formats: ['qr_code', 'data_matrix', 'micro_qr_code'] }),
-    iccid: new BD({ formats: ['code_128', 'code_39', 'code_93', 'itf', 'ean_13', 'codabar'] })
+  // ---------- páginas del Sheet ----------
+  const hoja = () => $('hoja').value;
+  async function cargarHojas(elegir) {
+    const hojas = await api('hojas');
+    $('hoja').innerHTML = hojas.map(h => '<option>' + esc(h) + '</option>').join('');
+    if (elegir && hojas.includes(elegir)) $('hoja').value = elegir;
+    cambioHoja();
+  }
+  function cambioHoja() {
+    ls.set('hojaEscaner', hoja());
+    $('hojaTitulo').textContent = '«' + hoja() + '»';
+    reiniciar(); cargarUltimos();
+  }
+  $('hoja').onchange = cambioHoja;
+  $('btnNueva').onclick = () => { $('nuevaBox').classList.toggle('hidden'); $('nombreNueva').focus(); };
+  $('btnCrear').onclick = async () => {
+    const n = $('nombreNueva').value.trim();
+    if (!n) return;
+    $('btnCrear').disabled = true;
+    try {
+      const creada = await api('crearHoja', { nombre: n });
+      $('nombreNueva').value = ''; $('nuevaBox').classList.add('hidden');
+      await cargarHojas(creada);
+      msg('Página «' + creada + '» creada', 'ok');
+    } catch (e) { msg(e.message, 'err'); }
+    $('btnCrear').disabled = false;
   };
+  $('pedirIccid').onchange = () => { ls.set('pedirIccid', $('pedirIccid').checked ? '1' : ''); reiniciar(); };
+  $('pedirIccid').checked = !!ls.get('pedirIccid');
 
-  let stream = null, track = null, camaraActiva = false, bucle = null;
-  let paso = 'qr', ultimoLeido = '', ultimoT = 0, ocupado = false, zoomNivel = 1, luz = false;
+  // ---------- estado de la lectura ----------
+  // paso: 'imei' → (opcional) 'iccid' → 'listo' (pausa hasta Confirmar/Repetir)
+  let paso = 'imei', dupImei = false, dupIccid = false, guardando = false;
 
   function msg(t, cls) { $('msg').textContent = t; $('msg').className = cls || ''; }
+  function estado(id, t, cls) { $(id).textContent = t; $(id).className = 'estado ' + (cls || ''); }
+  const soloDigitos = t => String(t).replace(/[^0-9]/g, '');
+  const esIccid = d => /^89\d{16,18}$/.test(d);
+  function extraerImei(t) { const m = String(t).match(/(?:^|\D)(\d{15})(?!\d)/); return m ? m[1] : String(t).trim(); }
+
+  function setPaso(p) {
+    paso = p;
+    const el = $('paso');
+    const pedir = $('pedirIccid').checked;
+    $('iccidBox').classList.toggle('hidden', !pedir);
+    $('btnSaltar').classList.toggle('hidden', p !== 'iccid');
+    $('visor').classList.toggle('pausado', p === 'listo');
+    if (p === 'imei') {
+      el.className = 'paso qr'; el.textContent = camaraActiva ? '1 · Apunta al QR del equipo (IMEI)' : 'Pulsa «Abrir cámara»';
+      $('marco').style.top = '20%'; $('marco').style.bottom = '20%';
+    } else if (p === 'iccid') {
+      el.className = 'paso iccid'; el.textContent = '2 · Ahora el código de barras de la SIM (ICCID)';
+      $('marco').style.top = '38%'; $('marco').style.bottom = '38%';
+    } else {
+      el.className = 'paso listo'; el.textContent = 'Revisa y pulsa «Confirmar»';
+    }
+    $('ayuda').textContent = camaraActiva && p !== 'listo' ? 'Si sale borroso, aleja el móvil a 15–20 cm o usa Zoom 2×.' : '';
+    actualizarBoton();
+  }
+
+  function actualizarBoton() {
+    const imei = $('imei').value.trim();
+    $('btnConfirmar').disabled = guardando || paso !== 'listo' || !imei || dupImei || dupIccid;
+  }
+
+  function reiniciar() {
+    $('imei').value = ''; $('iccid').value = '';
+    $('imei').classList.remove('dup'); $('iccid').classList.remove('dup');
+    estado('estImei', ''); estado('estIccid', '');
+    dupImei = dupIccid = false;
+    setPaso('imei');
+  }
+
+  async function verificar(campo, valor) {
+    const id = campo === 'iccid' ? 'estIccid' : 'estImei';
+    const input = campo === 'iccid' ? $('iccid') : $('imei');
+    estado(id, 'Comprobando duplicados…');
+    try {
+      const r = await api('comprobar', { hoja: hoja(), campo, valor });
+      if (input.value.trim() !== valor && soloDigitos(input.value) !== valor) return; // cambió mientras tanto
+      const dup = !!r.fila;
+      if (campo === 'iccid') dupIccid = dup; else dupImei = dup;
+      input.classList.toggle('dup', dup);
+      if (dup) { pitido(false); estado(id, '✖ Duplicado: ya está en la fila ' + r.fila + ' de «' + hoja() + '»', 'err'); }
+      else if (r.otras.length) estado(id, '✔ No está en esta página (sí aparece en: ' + r.otras.join(', ') + ')', 'warn');
+      else estado(id, '✔ No está repetido', 'ok');
+    } catch (e) { estado(id, 'No se pudo comprobar: ' + e.message, 'err'); }
+    actualizarBoton();
+  }
+
+  function leido(texto) {
+    $('marco').classList.add('leido'); setTimeout(() => $('marco').classList.remove('leido'), 400);
+    if (paso === 'imei') {
+      const imei = extraerImei(texto);
+      $('imei').value = imei; pitido(true); msg('');
+      setPaso($('pedirIccid').checked ? 'iccid' : 'listo');
+      verificar('imei', imei);
+    } else if (paso === 'iccid') {
+      const d = soloDigitos(texto);
+      if (!esIccid(d)) { msg('Leído «' + texto + '»: no parece un ICCID (89…)', 'warn'); return; }
+      $('iccid').value = d; pitido(true); msg('');
+      setPaso('listo');
+      verificar('iccid', d);
+    }
+  }
+
+  // edición manual de los campos
+  let tEdit = null;
+  $('imei').oninput = () => {
+    dupImei = false; $('imei').classList.remove('dup'); estado('estImei', '');
+    clearTimeout(tEdit);
+    const v = $('imei').value.trim();
+    if (v) { if (paso === 'imei') setPaso($('pedirIccid').checked ? 'iccid' : 'listo'); tEdit = setTimeout(() => verificar('imei', v), 600); }
+    actualizarBoton();
+  };
+  $('iccid').oninput = () => {
+    dupIccid = false; $('iccid').classList.remove('dup'); estado('estIccid', '');
+    clearTimeout(tEdit);
+    const v = soloDigitos($('iccid').value);
+    if (v && $('imei').value.trim()) { setPaso('listo'); tEdit = setTimeout(() => verificar('iccid', v), 600); }
+    actualizarBoton();
+  };
+
+  // ---------- cámara ----------
+  const BD = window.BarcodeDetectionAPI.BarcodeDetector;
+  const LECTOR = {
+    imei: new BD({ formats: ['qr_code', 'data_matrix', 'micro_qr_code'] }),
+    iccid: new BD({ formats: ['code_128', 'code_39', 'code_93', 'itf', 'ean_13', 'codabar'] })
+  };
+  let stream = null, track = null, camaraActiva = false, bucle = null, zoomNivel = 1, luz = false, ignorar = '', ignorarT = 0;
+
   function pitido(ok = true) {
     try {
       const c = new (window.AudioContext || window.webkitAudioContext)();
@@ -149,59 +296,15 @@
     } catch (e) {}
     if (navigator.vibrate) navigator.vibrate(ok ? 80 : [60, 60, 60]);
   }
-  const limpiarIccid = t => String(t).replace(/[^0-9]/g, '');
-  const esIccid = d => /^89\d{16,18}$/.test(d);
 
-  function setPaso(p) {
-    paso = p;
-    const el = $('paso');
-    if (p === 'qr') {
-      el.className = 'paso qr';
-      el.textContent = camaraActiva ? 'Apunta al código QR' : 'Pulsa «Abrir cámara»';
-      $('marco').style.top = '20%'; $('marco').style.bottom = '20%';
-    } else {
-      el.className = 'paso iccid';
-      el.textContent = 'Ahora el código de barras de la SIM (ICCID)';
-      $('marco').style.top = '38%'; $('marco').style.bottom = '38%';
-    }
-    $('ayuda').textContent = camaraActiva ? 'Si sale borroso, aleja el móvil a 15–20 cm o usa Zoom 2×.' : '';
-    $('btnSaltar').classList.toggle('hidden', p !== 'iccid');
-  }
-
-  function procesar(texto) {
-    const ahora = Date.now();
-    // mismo código aún delante de la cámara: no repetir hasta que se retire 1,5 s
-    if (texto === ultimoLeido && ahora - ultimoT < 1500) { ultimoT = ahora; return; }
-    if (ocupado) return;
-    ultimoLeido = texto; ultimoT = ahora;
-    $('marco').classList.add('leido'); setTimeout(() => $('marco').classList.remove('leido'), 400);
-    if (paso === 'qr') {
-      $('qr').value = texto.trim(); pitido(true);
-      if ($('pedirIccid').checked) { $('iccid').value = ''; setPaso('iccid'); msg('QR leído ✔', 'ok'); }
-      else if ($('autoGuardar').checked) guardar();
-      else msg('QR leído ✔ — pulsa Guardar', 'ok');
-    } else {
-      const d = limpiarIccid(texto);
-      if (!esIccid(d)) { msg('Leído «' + texto + '» — no parece un ICCID (89…)', 'warn'); return; }
-      $('iccid').value = d; pitido(true);
-      if ($('autoGuardar').checked) guardar();
-      else msg('ICCID leído ✔ — pulsa Guardar', 'ok');
-    }
-  }
-
-  // ---------- cámara en vivo ----------
   async function abrirCamara() {
     if (camaraActiva) return cerrarCamara();
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
       });
-      const v = $('video');
-      v.srcObject = stream;
-      await v.play();
+      const v = $('video'); v.srcObject = stream; await v.play();
       track = stream.getVideoTracks()[0];
-      // enfoque continuo si el dispositivo lo permite
       try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
       const cap = track.getCapabilities ? track.getCapabilities() : {};
       $('zoomBox').classList.toggle('hidden', !(cap.zoom || cap.torch));
@@ -220,9 +323,13 @@
     if (!camaraActiva) return;
     const v = $('video');
     try {
-      if (!ocupado && v.readyState >= 2 && v.videoWidth) {
-        const res = await LECTOR[paso].detect(v);
-        if (res.length) procesar(res[0].rawValue);
+      if ((paso === 'imei' || paso === 'iccid') && v.readyState >= 2 && v.videoWidth) {
+        const p = paso;
+        const res = await LECTOR[p].detect(v);
+        const val = res.length ? res[0].rawValue : '';
+        // el código recién guardado sigue delante de la cámara: ignorarlo hasta que se retire
+        if (val && ignorar && (val === ignorar || extraerImei(val) === ignorar) && Date.now() - ignorarT < 1500) ignorarT = Date.now();
+        else if (val && paso === p) { ignorar = ''; leido(val); }
       }
     } catch (e) { console.warn(e); }
     bucle = setTimeout(leerFotograma, 120);
@@ -249,56 +356,57 @@
     try { await track.applyConstraints({ advanced: [{ torch: luz }] }); } catch (e) {}
   };
 
-  // ---------- alternativa: foto ----------
+  // foto
   $('btnFoto').onclick = () => $('fileInput').click();
   $('fileInput').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
+    const p = paso === 'listo' ? null : paso;
+    if (!p) { msg('Pulsa «Confirmar» o «Repetir» antes de leer otro', 'warn'); e.target.value = ''; return; }
     msg('Analizando foto…');
     try {
-      const res = await LECTOR[paso].detect(f);
+      const res = await LECTOR[p].detect(f);
       if (!res.length) throw new Error('nada');
-      ultimoLeido = '';
-      procesar(res[0].rawValue);
+      leido(res[0].rawValue);
     } catch (err) {
       pitido(false);
-      msg(paso === 'qr' ? 'No se encontró ningún QR en la foto. Acércate y enfoca bien.' : 'No se encontró el código de barras del ICCID en la foto.', 'err');
+      msg(p === 'imei' ? 'No se encontró ningún QR en la foto.' : 'No se encontró el código de barras del ICCID en la foto.', 'err');
     }
     e.target.value = '';
   };
 
-  // ---------- guardar ----------
-  async function guardar() {
-    const qr = $('qr').value.trim(), iccid = limpiarIccid($('iccid').value);
-    if (!qr) { msg('Falta el QR', 'err'); return; }
+  // ---------- confirmar / repetir ----------
+  async function confirmar() {
+    const imei = $('imei').value.trim();
+    const iccid = $('pedirIccid').checked ? soloDigitos($('iccid').value) : '';
+    if (!imei) return;
     if (iccid && !esIccid(iccid) && !confirm('El ICCID no parece válido. ¿Guardar igualmente?')) return;
-    ocupado = true; msg('Guardando…');
+    guardando = true; actualizarBoton(); msg('Guardando…');
     try {
-      const r = await api('guardar', { qr, iccid });
-      if (r.duplicado) { pitido(false); msg('⚠ Guardado (fila ' + r.fila + ') — este QR ya existía', 'warn'); }
-      else msg('✅ Guardado en fila ' + r.fila + ' · total ' + r.total, 'ok');
-      $('qr').value = ''; $('iccid').value = '';
-      setPaso('qr'); cargarUltimos();
-    } catch (e) { pitido(false); msg('Error: ' + e.message, 'err'); }
-    ocupado = false;
+      const r = await api('guardar', { hoja: hoja(), imei, iccid });
+      pitido(true);
+      msg('✅ Guardado en «' + hoja() + '», fila ' + r.fila, 'ok');
+      ignorar = imei; ignorarT = Date.now();
+      reiniciar(); cargarUltimos();
+    } catch (e) { pitido(false); msg('✖ ' + e.message, 'err'); }
+    guardando = false; actualizarBoton();
   }
+  $('btnConfirmar').onclick = confirmar;
+  $('btnRepetir').onclick = () => { reiniciar(); msg(''); };
+  $('btnSaltar').onclick = () => { $('iccid').value = ''; dupIccid = false; estado('estIccid', 'Sin ICCID'); setPaso('listo'); };
+  $('btnCam').onclick = abrirCamara;
 
   async function cargarUltimos() {
     try {
-      const filas = await api('ultimos', { n: 8 });
+      const filas = await api('ultimos', { hoja: hoja(), n: 8 });
       $('tabla').innerHTML = filas.map(f =>
-        '<tr><td>' + esc(f[0]) + '</td><td>' + esc(f[1]) + (f[2] ? '<br><small>ICCID ' + esc(f[2]) + '</small>' : '') + '</td></tr>'
+        '<tr><td>fila ' + f[0] + '</td><td>' + esc(f[1]) + (f[2] ? '<br><small>ICCID ' + esc(f[2]) + '</small>' : '') + '</td></tr>'
       ).join('') || '<tr><td>Aún no hay datos</td></tr>';
     } catch (e) { $('tabla').innerHTML = '<tr><td class="err">' + esc(e.message) + '</td></tr>'; }
   }
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-  $('btnCam').onclick = abrirCamara;
-  $('btnGuardar').onclick = guardar;
-  $('btnSaltar').onclick = () => { $('autoGuardar').checked ? guardar() : (setPaso('qr'), msg('ICCID omitido — pulsa Guardar')); };
-  $('pedirIccid').onchange = () => setPaso('qr');
-
-  // precargar el motor de lectura (WebAssembly) mientras se introduce el PIN
-  LECTOR.qr.detect(new ImageData(1, 1)).catch(() => {});
+  // precargar el motor de lectura
+  LECTOR.imei.detect(new ImageData(1, 1)).catch(() => {});
 
   if (PIN) entrar(PIN); else $('vistaPin').classList.remove('hidden');
 </script>
