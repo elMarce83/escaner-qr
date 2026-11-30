@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Escáner QR">
+<title>Escáner QR → Sheets</title>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; padding-top: max(12px, env(safe-area-inset-top)); background: #f4f5f7; color: #1d1d1f; }
+  h1 { font-size: 18px; margin: 4px 0 10px; }
+  .card { background: #fff; border-radius: 12px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  #reader { width: 100%; border-radius: 10px; overflow: hidden; background: #000; }
+  .paso { font-size: 16px; font-weight: 600; text-align: center; padding: 8px; border-radius: 8px; margin: 8px 0; }
+  .paso.qr { background: #e6f0ff; color: #0b57d0; }
+  .paso.iccid { background: #fff4e0; color: #9a5b00; }
+  label.t { font-size: 12px; color: #666; display: block; margin-top: 8px; }
+  input[type=text], input[type=password] { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #ccc; border-radius: 8px; font-family: ui-monospace, monospace; }
+  button { font-size: 16px; padding: 12px; border: 0; border-radius: 10px; width: 100%; margin-top: 8px; font-weight: 600; }
+  .primario { background: #0b57d0; color: #fff; }
+  .verde { background: #188038; color: #fff; }
+  .gris { background: #e8eaed; color: #1d1d1f; }
+  .fila { display: flex; gap: 8px; }
+  .fila button { flex: 1; }
+  .switch { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-top: 4px; }
+  .switch input { width: 22px; height: 22px; }
+  #msg { text-align: center; font-weight: 600; min-height: 22px; margin: 6px 0; }
+  .ok { color: #188038; } .warn { color: #b06000; } .err { color: #c5221f; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td { padding: 5px 4px; border-bottom: 1px solid #eee; word-break: break-all; vertical-align: top; }
+  td:first-child { white-space: nowrap; color: #666; word-break: normal; }
+  .hidden { display: none !important; }
+  .link { background: none; color: #0b57d0; font-weight: 400; font-size: 13px; padding: 4px; width: auto; }
+</style>
+</head>
+<body>
+  <h1>📷 Escáner QR → Google Sheets</h1>
+
+  <!-- Pantalla PIN -->
+  <div id="vistaPin" class="card hidden">
+    <label class="t">PIN de acceso</label>
+    <input type="password" id="pin" inputmode="numeric" autocomplete="off">
+    <button id="btnPin" class="primario">Entrar</button>
+    <div id="msgPin" style="text-align:center;margin-top:8px"></div>
+  </div>
+
+  <!-- App -->
+  <div id="vistaApp" class="hidden">
+    <div class="card">
+      <div class="switch"><input type="checkbox" id="pedirIccid"><label for="pedirIccid">Pedir ICCID de la SIM (opcional)</label></div>
+      <div class="switch"><input type="checkbox" id="autoGuardar" checked><label for="autoGuardar">Guardar automáticamente</label></div>
+
+      <div id="paso" class="paso qr">Pulsa «Abrir cámara»</div>
+      <div id="reader"></div>
+
+      <div class="fila">
+        <button id="btnCam" class="primario">Abrir cámara</button>
+        <button id="btnFoto" class="gris">Hacer foto</button>
+      </div>
+      <input type="file" id="fileInput" accept="image/*" capture="environment" class="hidden">
+      <div id="fileReader" class="hidden"></div>
+      <button id="btnSaltar" class="gris hidden">Saltar ICCID</button>
+
+      <label class="t">QR</label>
+      <input type="text" id="qr" autocomplete="off" autocapitalize="off">
+      <label class="t">ICCID (opcional)</label>
+      <input type="text" id="iccid" inputmode="numeric" autocomplete="off">
+      <button id="btnGuardar" class="verde">Guardar en Sheet</button>
+      <div id="msg"></div>
+    </div>
+
+    <div class="card">
+      <b style="font-size:14px">Últimos guardados</b>
+      <table id="tabla"></table>
+      <button id="btnSalir" class="link">Cambiar PIN</button>
+    </div>
+  </div>
+
+<script>
+  const API = 'https://script.google.com/macros/s/AKfycbw3YRLBDvhKeWmoablzn0vwE_lQJq0ACLKSWyFyUXFIhe21WfscDcgx7zSqveZj8rIQ/exec';
+  const $ = id => document.getElementById(id);
+
+  // ---------- almacenamiento del PIN ----------
+  function leerPin() { try { return localStorage.getItem('pinEscaner') || ''; } catch (e) { return ''; } }
+  function guardarPin(p) { try { localStorage.setItem('pinEscaner', p); } catch (e) {} }
+  let PIN = leerPin();
+
+  // ---------- llamada al Apps Script (sin cookies de Google) ----------
+  async function api(accion, datos = {}) {
+    const r = await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify(Object.assign({ pin: PIN, accion }, datos)), // text/plain → sin preflight CORS
+      credentials: 'omit',
+      redirect: 'follow'
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'Error');
+    return j.data;
+  }
+
+  // ---------- PIN ----------
+  async function entrar(p) {
+    PIN = p;
+    $('msgPin').textContent = 'Comprobando…';
+    try {
+      await api('ping');
+      guardarPin(p);
+      $('vistaPin').classList.add('hidden'); $('vistaApp').classList.remove('hidden');
+      cargarUltimos();
+    } catch (e) {
+      $('vistaPin').classList.remove('hidden'); $('vistaApp').classList.add('hidden');
+      $('msgPin').textContent = e.message; $('msgPin').className = 'err';
+    }
+  }
+  $('btnPin').onclick = () => entrar($('pin').value.trim());
+  $('pin').onkeydown = e => { if (e.key === 'Enter') entrar($('pin').value.trim()); };
+  $('btnSalir').onclick = () => { guardarPin(''); location.reload(); };
+
+  // ---------- escáner ----------
+  const F = Html5QrcodeSupportedFormats;
+  const cfgLector = {
+    formatsToSupport: [F.QR_CODE, F.CODE_128, F.CODE_39, F.CODE_93, F.EAN_13, F.ITF, F.CODABAR, F.DATA_MATRIX],
+    verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+  };
+  let scanner = null, camaraActiva = false, paso = 'qr', ultimoLeido = '', ultimoT = 0, ocupado = false;
+
+  function msg(t, cls) { $('msg').textContent = t; $('msg').className = cls || ''; }
+  function pitido(ok = true) {
+    try {
+      const c = new (window.AudioContext || window.webkitAudioContext)();
+      const o = c.createOscillator(), g = c.createGain();
+      o.frequency.value = ok ? 1200 : 300; o.connect(g); g.connect(c.destination);
+      g.gain.value = 0.15; o.start(); o.stop(c.currentTime + (ok ? 0.12 : 0.3));
+    } catch (e) {}
+    if (navigator.vibrate) navigator.vibrate(ok ? 80 : [60, 60, 60]);
+  }
+  const limpiarIccid = t => String(t).replace(/[^0-9]/g, '');
+  const esIccid = d => /^89\d{16,18}$/.test(d);
+
+  function setPaso(p) {
+    paso = p;
+    const el = $('paso');
+    if (p === 'qr') { el.className = 'paso qr'; el.textContent = camaraActiva ? 'Apunta al código QR' : 'Pulsa «Abrir cámara»'; }
+    else { el.className = 'paso iccid'; el.textContent = 'Ahora el código de barras de la SIM (ICCID)'; }
+    $('btnSaltar').classList.toggle('hidden', p !== 'iccid');
+  }
+
+  function procesar(texto, formato) {
+    const ahora = Date.now();
+    if (ocupado || (texto === ultimoLeido && ahora - ultimoT < 3000)) return;
+    ultimoLeido = texto; ultimoT = ahora;
+    const esQR = formato === 'QR_CODE' || formato === 'DATA_MATRIX';
+    if (paso === 'qr') {
+      if (!esQR) { msg('Eso es un código de barras, no un QR', 'warn'); return; }
+      $('qr').value = texto.trim(); pitido(true);
+      if ($('pedirIccid').checked) { $('iccid').value = ''; setPaso('iccid'); msg('QR leído ✔', 'ok'); }
+      else if ($('autoGuardar').checked) guardar();
+      else msg('QR leído ✔ — pulsa Guardar', 'ok');
+    } else {
+      const d = limpiarIccid(texto);
+      if (!esIccid(d)) { msg('Leído «' + texto + '» — no parece un ICCID (89…)', 'warn'); return; }
+      $('iccid').value = d; pitido(true);
+      if ($('autoGuardar').checked) guardar();
+      else msg('ICCID leído ✔ — pulsa Guardar', 'ok');
+    }
+  }
+
+  async function abrirCamara() {
+    if (camaraActiva) return cerrarCamara();
+    try {
+      scanner = scanner || new Html5Qrcode('reader', cfgLector);
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(w, h) * 0.6) }) },
+        (txt, res) => procesar(txt, res && res.result && res.result.format ? res.result.format.formatName : ''),
+        () => {}
+      );
+      camaraActiva = true; $('btnCam').textContent = 'Cerrar cámara'; setPaso(paso); msg('');
+    } catch (e) {
+      msg('No se pudo abrir la cámara. Revisa el permiso de cámara de Safari o usa «Hacer foto». (' + e + ')', 'err');
+    }
+  }
+  async function cerrarCamara() {
+    try { if (scanner && camaraActiva) await scanner.stop(); } catch (e) {}
+    camaraActiva = false; $('btnCam').textContent = 'Abrir cámara'; setPaso(paso);
+  }
+
+  const lectorFoto = new Html5Qrcode('fileReader', cfgLector);
+  $('btnFoto').onclick = () => $('fileInput').click();
+  $('fileInput').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    msg('Analizando foto…');
+    try {
+      const r = await lectorFoto.scanFileV2(f, false);
+      ultimoLeido = '';
+      procesar(r.decodedText, r.result && r.result.format ? r.result.format.formatName : '');
+    } catch (err) { pitido(false); msg('No se encontró ningún código en la foto. Acércate y enfoca bien.', 'err'); }
+    e.target.value = '';
+  };
+
+  async function guardar() {
+    const qr = $('qr').value.trim(), iccid = limpiarIccid($('iccid').value);
+    if (!qr) { msg('Falta el QR', 'err'); return; }
+    if (iccid && !esIccid(iccid) && !confirm('El ICCID no parece válido. ¿Guardar igualmente?')) return;
+    ocupado = true; msg('Guardando…');
+    try {
+      const r = await api('guardar', { qr, iccid });
+      if (r.duplicado) { pitido(false); msg('⚠ Guardado (fila ' + r.fila + ') — este QR ya existía', 'warn'); }
+      else msg('✅ Guardado en fila ' + r.fila + ' · total ' + r.total, 'ok');
+      $('qr').value = ''; $('iccid').value = '';
+      setPaso('qr'); cargarUltimos();
+    } catch (e) { pitido(false); msg('Error: ' + e.message, 'err'); }
+    ocupado = false;
+  }
+
+  async function cargarUltimos() {
+    try {
+      const filas = await api('ultimos', { n: 8 });
+      $('tabla').innerHTML = filas.map(f =>
+        '<tr><td>' + esc(f[0]) + '</td><td>' + esc(f[1]) + (f[2] ? '<br><small>ICCID ' + esc(f[2]) + '</small>' : '') + '</td></tr>'
+      ).join('') || '<tr><td>Aún no hay datos</td></tr>';
+    } catch (e) { $('tabla').innerHTML = '<tr><td class="err">' + esc(e.message) + '</td></tr>'; }
+  }
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  $('btnCam').onclick = abrirCamara;
+  $('btnGuardar').onclick = guardar;
+  $('btnSaltar').onclick = () => { $('autoGuardar').checked ? guardar() : (setPaso('qr'), msg('ICCID omitido — pulsa Guardar')); };
+  $('pedirIccid').onchange = () => setPaso('qr');
+
+  // arranque
+  if (PIN) entrar(PIN); else $('vistaPin').classList.remove('hidden');
+</script>
+</body>
+</html>
